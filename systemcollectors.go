@@ -43,12 +43,10 @@ func selinuxFacts() (map[string]any, bool) {
 // virtualFacts mirrors the GENERIC Virtual base class -- the one real
 // falls back to when no per-platform subclass matches. There is no
 // darwin.py in ansible/module_utils/facts/virtual/, so a Mac gets these
-// four values whether it is bare metal or a guest, which is why
-// measuring this machine could not have told them apart.
+// four values whether it is bare metal or a guest.
 //
-// Linux has a large LinuxVirtual collector that is NOT ported: on a
-// Linux guest real names the hypervisor here and this returns the
-// generic empties. A disclosed gap, not a silent one.
+// Linux has its own LinuxVirtual collector, ported in virtual_linux.go;
+// assemble selects that one for raw["system"] == "Linux".
 func virtualFacts() map[string]any {
 	return map[string]any{
 		"virtualization_type":       "",
