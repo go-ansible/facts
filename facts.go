@@ -243,6 +243,44 @@ if capsh_path=$(command -v capsh 2>/dev/null); then
 fi
 p caps_rc "$caps_rc"
 p caps_current "$(printf '%s\n' "$caps_out" | awk '/^Current:/{l=$0} END{print l}')"
+# --- Linux virtualization signals --------------------------------------
+# LinuxVirtual (real's facts/virtual/linux.py) reads these host files
+# and signals; the Go mapping lives in virtual_linux.go. Darwin has no
+# platform-specific virtual collector, so the probe emits nothing there
+# and assemble keeps the generic empty values.
+if [ "$(uname -s)" = "Linux" ]; then
+  p virt_cg_docker "$(grep -qsE '/docker(/|-[0-9a-f]+\.scope)' /proc/1/cgroup 2>/dev/null && echo 1 || echo 0)"
+  p virt_cg_lxc "$(grep -qsE '/lxc/|/machine\.slice/machine-lxc' /proc/1/cgroup 2>/dev/null && echo 1 || echo 0)"
+  p virt_cg_containerd "$(grep -qs '/system\.slice/containerd\.service' /proc/1/cgroup 2>/dev/null && echo 1 || echo 0)"
+  p virt_env_lxc "$(cat /proc/1/environ 2>/dev/null | tr '\0' '\n' | grep -q 'container=lxc' && echo 1 || echo 0)"
+  p virt_env_podman "$(cat /proc/1/environ 2>/dev/null | tr '\0' '\n' | grep -q 'container=podman' && echo 1 || echo 0)"
+  p virt_env_container "$(cat /proc/1/environ 2>/dev/null | tr '\0' '\n' | grep -qE '^container=.' && echo 1 || echo 0)"
+  p virt_openvz "$([ -e /proc/vz ] && [ ! -e /proc/lve ] && echo 1 || echo 0)"
+  p virt_openvz_host "$([ -e /proc/bc ] && echo 1 || echo 0)"
+  p virt_systemd_container "$(cat /run/systemd/container 2>/dev/null)"
+  p virt_dockerenv "$([ -e /.dockerenv ] || [ -e /.dockerinit ] && echo 1 || echo 0)"
+  p virt_xen "$([ -e /proc/xen ] && echo 1 || echo 0)"
+  p virt_xen_host "$(grep -qs 'control_d' /proc/xen/capabilities 2>/dev/null && echo 1 || echo 0)"
+  p virt_product_name "$(cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null)"
+  p virt_sys_vendor "$(cat /sys/devices/virtual/dmi/id/sys_vendor 2>/dev/null)"
+  p virt_product_family "$(cat /sys/devices/virtual/dmi/id/product_family 2>/dev/null)"
+  p virt_bios_vendor "$(cat /sys/devices/virtual/dmi/id/bios_vendor 2>/dev/null)"
+  p virt_cpu_qemu "$(grep -qsE '^model name.*QEMU Virtual CPU' /proc/cpuinfo 2>/dev/null && echo 1 || echo 0)"
+  p virt_cpu_uml_vendor "$(grep -qsE '^vendor_id.*User Mode Linux' /proc/cpuinfo 2>/dev/null && echo 1 || echo 0)"
+  p virt_cpu_uml_model "$(grep -qsE '^model name.*UML' /proc/cpuinfo 2>/dev/null && echo 1 || echo 0)"
+  p virt_cpu_pseries "$(grep -qsE '^machine.*CHRP IBM pSeries .emulated by qemu.' /proc/cpuinfo 2>/dev/null && echo 1 || echo 0)"
+  p virt_cpu_powervm "$(grep -qsE '^vendor_id.*PowerVM Lx86' /proc/cpuinfo 2>/dev/null && echo 1 || echo 0)"
+  p virt_cpu_ibm_s390 "$(grep -qsE '^vendor_id.*IBM/S390' /proc/cpuinfo 2>/dev/null && echo 1 || echo 0)"
+  p virt_lscpu_present "$(command -v lscpu >/dev/null 2>&1 && echo 1 || echo 0)"
+  p virt_lscpu_hypervisor "$(lscpu 2>/dev/null | awk -F: '$1 ~ /^Hypervisor/ {sub(/^[ \t]+/, "", $2); print $2; exit}')"
+  p virt_vxid "$(awk '/^VxID:/ {print $2; exit}' /proc/self/status 2>/dev/null)"
+  p virt_mod_kvm "$(awk '$1 == "kvm" {f=1} END {print f ? 1 : 0}' /proc/modules 2>/dev/null)"
+  p virt_mod_vboxdrv "$(awk '$1 == "vboxdrv" {f=1} END {print f ? 1 : 0}' /proc/modules 2>/dev/null)"
+  p virt_mod_virtio "$(awk '$1 == "virtio" {f=1} END {print f ? 1 : 0}' /proc/modules 2>/dev/null)"
+  p virt_rhev_vdsm "$([ -d /rhev ] && grep -qsE '^(vdsm|vdsmd)$' /proc/[0-9]*/comm 2>/dev/null && echo 1 || echo 0)"
+  p virt_dev_kvm "$([ -e /dev/kvm ] && echo 1 || echo 0)"
+  p virt_dmidecode_product "$(if command -v dmidecode >/dev/null 2>&1; then dmidecode -s system-product-name 2>/dev/null | tr '\n' ' '; fi)"
+fi
 # --- resolver, host keys, and the odds and ends -----------------------
 p dns_search "$(awk '/^search /{for(i=2;i<=NF;i++) printf "%s ", $i}' /etc/resolv.conf 2>/dev/null)"
 p dns_nameservers "$(awk '/^nameserver /{printf "%s ", $2}' /etc/resolv.conf 2>/dev/null)"
@@ -438,7 +476,13 @@ func assemble(raw map[string]string, ifconfigOut string, env map[string]any) map
 	out["lsb"] = lsbFacts(raw)
 	out["selinux"], out["selinux_python_present"] = selinuxFacts()
 	out["system_capabilities"], out["system_capabilities_enforced"] = capsFacts(raw)
-	for k, v := range virtualFacts() {
+	var virt map[string]any
+	if raw["system"] == "Linux" {
+		virt = linuxVirtualFacts(raw)
+	} else {
+		virt = virtualFacts()
+	}
+	for k, v := range virt {
 		out[k] = v
 	}
 	out["fips"] = raw["fips"] == "1"
